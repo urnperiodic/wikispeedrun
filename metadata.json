@@ -1,0 +1,6 @@
+{
+  "name": "WikiSprint — Multiplayer Wikipedia Speedruns",
+  "description": "Real-time 4–6 player Wikipedia speedrun lobbies with synchronized precision timers, live route tracking, and head-to-head link racing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

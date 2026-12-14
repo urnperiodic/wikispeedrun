@@ -1,0 +1,164 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Fraunces", Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, .font-display {
+    font-family: var(--font-serif);
+  }
+}
+
+/* Clean editorial styling for sanitized Wikipedia article HTML */
+.wiki-article-body {
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.72;
+  color: #27272A;
+  overflow-wrap: break-word;
+}
+
+.wiki-article-body p {
+  margin-bottom: 1.05rem;
+}
+
+.wiki-article-body h2 {
+  font-family: var(--font-serif);
+  font-size: 1.45rem;
+  font-weight: 600;
+  color: #18181B;
+  margin-top: 2rem;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid #E5E0D5;
+  line-height: 1.3;
+}
+
+.wiki-article-body h3 {
+  font-family: var(--font-sans);
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: #18181B;
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.wiki-article-body h4 {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #27272A;
+  margin-top: 1.25rem;
+  margin-bottom: 0.4rem;
+}
+
+.wiki-article-body a[data-wiki-title] {
+  color: #1D4ED8;
+  text-decoration: underline;
+  text-decoration-color: rgba(29, 78, 216, 0.3);
+  text-underline-offset: 2px;
+  cursor: pointer;
+  border-radius: 2px;
+  transition: color 140ms ease, background-color 140ms ease, text-decoration-color 140ms ease;
+}
+
+.wiki-article-body a[data-wiki-title]:hover {
+  color: #1E3A8A;
+  background-color: rgba(29, 78, 216, 0.08);
+  text-decoration-color: #1E3A8A;
+}
+
+.wiki-article-body a[data-wiki-title]:focus-visible {
+  outline: 2px solid #1D4ED8;
+  outline-offset: 2px;
+}
+
+.wiki-article-body ul,
+.wiki-article-body ol {
+  margin-left: 1.5rem;
+  margin-bottom: 1rem;
+}
+
+.wiki-article-body ul {
+  list-style-type: disc;
+}
+
+.wiki-article-body ol {
+  list-style-type: decimal;
+}
+
+.wiki-article-body li {
+  margin-bottom: 0.35rem;
+}
+
+.wiki-article-body blockquote {
+  margin: 1.25rem 0;
+  padding: 0.75rem 1.25rem;
+  background-color: #F8F6F1;
+  border-top: 1px solid #DDD8CE;
+  border-bottom: 1px solid #DDD8CE;
+  color: #3F3F46;
+  font-style: italic;
+}
+
+.wiki-article-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.25rem 0;
+  font-size: 0.875rem;
+  display: block;
+  overflow-x: auto;
+}
+
+.wiki-article-body table th,
+.wiki-article-body table td {
+  border: 1px solid #E5E0D5;
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.wiki-article-body table th {
+  background-color: #F4F1EA;
+  font-weight: 600;
+  color: #18181B;
+}
+
+.wiki-article-body figure,
+.wiki-article-body .thumb {
+  margin: 1rem 0 1.25rem 0;
+  padding: 0.75rem;
+  background-color: #F8F6F1;
+  border: 1px solid #E5E0D5;
+  border-radius: 0.5rem;
+  max-width: 340px;
+}
+
+.wiki-article-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.25rem;
+  display: block;
+}
+
+.wiki-article-body figcaption {
+  font-size: 0.8125rem;
+  color: #57534E;
+  margin-top: 0.5rem;
+  line-height: 1.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
