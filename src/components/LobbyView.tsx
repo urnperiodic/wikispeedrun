@@ -399,16 +399,18 @@ export function LobbyView({
                       className="w-4 h-4 accent-[#1D4ED8] rounded"
                     />
                   </label>
-                  <label className="flex items-center justify-between text-sm text-[#18181B] cursor-pointer">
-                    <span>Public Lobby Listing</span>
-                    <input
-                      type="checkbox"
-                      disabled={!isHost}
-                      checked={room.settings.isPublic}
-                      onChange={(e) => onUpdateSettings({ isPublic: e.target.checked })}
-                      className="w-4 h-4 accent-[#1D4ED8] rounded"
-                    />
-                  </label>
+                  {!standaloneMode && (
+                    <label className="flex items-center justify-between text-sm text-[#18181B] cursor-pointer">
+                      <span>Public Lobby Listing</span>
+                      <input
+                        type="checkbox"
+                        disabled={!isHost}
+                        checked={room.settings.isPublic}
+                        onChange={(e) => onUpdateSettings({ isPublic: e.target.checked })}
+                        className="w-4 h-4 accent-[#1D4ED8] rounded"
+                      />
+                    </label>
+                  )}
                 </div>
               </div>
             </div>

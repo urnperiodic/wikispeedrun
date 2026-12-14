@@ -6,16 +6,7 @@ import type {
   RoomState,
   SanitizedArticle,
 } from './shared/types';
-import {
-  COUNTDOWN_DURATION_MS,
-  createDefaultSettings,
-  pickAvailableColor,
-  pickRandomCuratedRoute,
-  sanitizePlayerName,
-  sanitizeRoomCode,
-  titlesMatch,
-  validateSettingsPatch,
-} from './shared/gameLogic';
+import { sanitizeRoomCode } from './shared/gameLogic';
 import {
   disconnectSocket,
   getApiBaseUrl,
@@ -24,11 +15,8 @@ import {
   probeMultiplayerServer,
   saveConfiguredServerUrl,
 } from './client/socket';
-import {
-  fetchBrowserArticleSummary,
-  fetchBrowserRandomPair,
-  fetchBrowserWikipediaArticle,
-} from './client/wikiBrowser';
+import { fetchBrowserWikipediaArticle } from './client/wikiBrowser';
+import { P2PMultiplayerSession } from './client/p2pTransport';
 import { playHopSound, playVictoryChime } from './client/sound';
 import { HomeView } from './components/HomeView';
 import { LobbyView } from './components/LobbyView';
@@ -58,7 +46,7 @@ function readStoredName(): string {
 export default function App() {
   const initialQuery = useRef(readInitialQueryParams());
   const [serverUrl, setServerUrl] = useState<string>(() => getConfiguredServerUrl());
-  const [connectionMode, setConnectionMode] = useState<'checking' | 'multiplayer' | 'static'>(
+  const [connectionMode, setConnectionMode] = useState<'checking' | 'socketio' | 'p2p'>(
     'checking'
   );
 
@@ -77,35 +65,65 @@ export default function App() {
 
   const loadedStartRoundRef = useRef<string | null>(null);
   const autostartTriggeredRef = useRef(false);
-  const localTimersRef = useRef<{
-    countdown: ReturnType<typeof setTimeout> | null;
-    deadline: ReturnType<typeof setTimeout> | null;
-  }>({ countdown: null, deadline: null });
+  const p2pRef = useRef<P2PMultiplayerSession | null>(null);
 
-  const clearLocalTimers = useCallback(() => {
-    if (localTimersRef.current.countdown) {
-      clearTimeout(localTimersRef.current.countdown);
-      localTimersRef.current.countdown = null;
+  const getP2PSession = useCallback((): P2PMultiplayerSession => {
+    if (!p2pRef.current) {
+      p2pRef.current = new P2PMultiplayerSession({
+        onRoomState: (nextRoom) => {
+          setClockOffsetMs(nextRoom.serverNow - Date.now());
+          setRoom(nextRoom);
+          if (nextRoom.phase !== 'LOBBY') {
+            setStartingRace(false);
+          }
+          if (nextRoom.phase === 'LOBBY') {
+            loadedStartRoundRef.current = null;
+            setCurrentArticle(null);
+            setNavError(null);
+          }
+        },
+        onChatMessage: (msg) => {
+          setRoom((prev) => {
+            if (!prev) return prev;
+            if (prev.chat.some((c) => c.id === msg.id)) return prev;
+            return { ...prev, chat: [...prev.chat, msg].slice(-60) };
+          });
+        },
+        onKicked: (reason) => {
+          setRoom(null);
+          setPlayerId(null);
+          setCurrentArticle(null);
+          setError(reason);
+        },
+        onDisconnected: (reason) => {
+          setRoom(null);
+          setPlayerId(null);
+          setCurrentArticle(null);
+          setError(reason);
+        },
+      });
     }
-    if (localTimersRef.current.deadline) {
-      clearTimeout(localTimersRef.current.deadline);
-      localTimersRef.current.deadline = null;
-    }
+    return p2pRef.current;
   }, []);
 
-  useEffect(() => clearLocalTimers, [clearLocalTimers]);
+  useEffect(() => {
+    return () => {
+      p2pRef.current?.destroy();
+      p2pRef.current = null;
+    };
+  }, []);
 
-  // Probe whether a live Socket.IO server is reachable (same-origin or VITE_SERVER_URL)
+  // Probe whether a live Socket.IO server is reachable; otherwise activate PeerJS P2P mode
   useEffect(() => {
     let cancelled = false;
     setConnectionMode('checking');
     probeMultiplayerServer(serverUrl).then((healthy) => {
       if (cancelled) return;
       if (healthy) {
-        setConnectionMode('multiplayer');
+        setConnectionMode('socketio');
       } else {
         disconnectSocket();
-        setConnectionMode('static');
+        setConnectionMode('p2p');
       }
     });
     return () => {
@@ -128,21 +146,21 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, [room?.phase]);
 
-  // Sync URL ?room=CODE without dropping GitHub Pages repo subpath
+  // Sync URL ?room=CODE across both Socket.IO and P2P modes while preserving GitHub Pages subpath
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (room?.code && connectionMode === 'multiplayer') {
+    if (room?.code) {
       url.searchParams.set('room', room.code);
       url.searchParams.delete('autostart');
     } else if (!initialQuery.current.roomCode) {
       url.searchParams.delete('room');
     }
     window.history.replaceState({}, '', url.toString());
-  }, [room?.code, connectionMode]);
+  }, [room?.code]);
 
-  // Core Socket.IO lifecycle (only attaches when a multiplayer server is available)
+  // Socket.IO lifecycle (only attaches when a Socket.IO server is available)
   useEffect(() => {
-    if (connectionMode !== 'multiplayer') return;
+    if (connectionMode !== 'socketio') return;
     const socket = getSocket(serverUrl);
 
     const fetchLobbies = () => {
@@ -214,15 +232,17 @@ export default function App() {
     setNavError(null);
 
     const loadStart =
-      connectionMode === 'static'
+      connectionMode === 'p2p'
         ? fetchBrowserWikipediaArticle(room.settings.startTitle)
-        : fetch(`${getApiBaseUrl()}/api/wiki/article?title=${encodeURIComponent(room.settings.startTitle)}`).then(
-            async (res) => {
-              if (!res.ok) throw new Error('Unable to load start article.');
-              const data = (await res.json()) as { article: SanitizedArticle };
-              return data.article;
-            }
-          );
+        : fetch(
+            `${getApiBaseUrl()}/api/wiki/article?title=${encodeURIComponent(
+              room.settings.startTitle
+            )}`
+          ).then(async (res) => {
+            if (!res.ok) throw new Error('Unable to load start article.');
+            const data = (await res.json()) as { article: SanitizedArticle };
+            return data.article;
+          });
 
     loadStart
       .then((article) => {
@@ -242,23 +262,6 @@ export default function App() {
     };
   }, [room?.code, room?.roundNumber, room?.phase, room?.settings.startTitle, connectionMode]);
 
-  const refreshLocalSummaries = useCallback((startTitle: string, targetTitle: string) => {
-    Promise.all([
-      fetchBrowserArticleSummary(startTitle),
-      fetchBrowserArticleSummary(targetTitle),
-    ])
-      .then(([s, t]) => {
-        setRoom((prev) => {
-          if (!prev) return prev;
-          if (prev.settings.startTitle !== startTitle || prev.settings.targetTitle !== targetTitle) {
-            return prev;
-          }
-          return { ...prev, startSummary: s.summary, targetSummary: t.summary };
-        });
-      })
-      .catch(() => {});
-  }, []);
-
   const handleConnectServer = useCallback(async (rawUrl: string) => {
     setError(null);
     const saved = saveConfiguredServerUrl(rawUrl);
@@ -273,17 +276,14 @@ export default function App() {
       setError(`Could not reach a WikiSprint server at ${saved || 'this host'}.`);
       return;
     }
+    p2pRef.current?.destroy();
     setServerUrl(saved);
-    setConnectionMode('multiplayer');
+    setConnectionMode('socketio');
   }, []);
 
   const handleCreateLobby = useCallback(
-    (rawName: string, isPublic: boolean) => {
-      const playerName = sanitizePlayerName(rawName);
-      if (!playerName) {
-        setError('Please enter a display name.');
-        return;
-      }
+    async (playerName: string, isPublic: boolean) => {
+      setBusy(true);
       setError(null);
       try {
         window.localStorage.setItem('wikisprint_name', playerName);
@@ -291,52 +291,19 @@ export default function App() {
         // Ignore storage errors
       }
 
-      if (connectionMode === 'static') {
-        const settings = createDefaultSettings();
-        settings.maxPlayers = 2;
-        settings.isPublic = false;
-        const localId = 'solo-local-player';
-        const soloRoom: RoomState = {
-          code: 'SOLO',
-          phase: 'LOBBY',
-          settings,
-          players: [
-            {
-              id: localId,
-              name: playerName,
-              color: pickAvailableColor([]),
-              isHost: true,
-              isReady: true,
-              connected: true,
-              currentTitle: settings.startTitle,
-              clicks: 0,
-              path: [],
-              finishedAtMs: null,
-              placement: null,
-              gaveUp: false,
-            },
-          ],
-          countdownEndsAt: null,
-          raceStartedAt: null,
-          raceEndsAt: null,
-          graceStartedAt: null,
-          firstFinisherName: null,
-          targetSummary: '',
-          startSummary: '',
-          feed: [],
-          chat: [],
-          roundNumber: 1,
-          endReason: null,
-          serverNow: Date.now(),
-        };
-        setClockOffsetMs(0);
-        setPlayerId(localId);
-        setRoom(soloRoom);
-        refreshLocalSummaries(settings.startTitle, settings.targetTitle);
+      if (connectionMode === 'p2p') {
+        const res = await getP2PSession().createLobby(playerName);
+        setBusy(false);
+        if (res.ok) {
+          setClockOffsetMs(0);
+          setRoom(res.room);
+          setPlayerId(res.playerId);
+        } else {
+          setError(res.error);
+        }
         return;
       }
 
-      setBusy(true);
       const socket = getSocket(serverUrl);
       socket.emit('room:create', { playerName, isPublic }, (res) => {
         setBusy(false);
@@ -349,21 +316,30 @@ export default function App() {
         }
       });
     },
-    [connectionMode, serverUrl, refreshLocalSummaries]
+    [connectionMode, serverUrl, getP2PSession]
   );
 
   const handleJoinLobby = useCallback(
-    (code: string, playerName: string) => {
-      if (connectionMode === 'static') {
-        setError('Connect a hosted multiplayer server below to join a shared room code.');
-        return;
-      }
+    async (code: string, playerName: string) => {
       setBusy(true);
       setError(null);
       try {
         window.localStorage.setItem('wikisprint_name', playerName);
       } catch {
         // Ignore storage errors
+      }
+
+      if (connectionMode === 'p2p') {
+        const res = await getP2PSession().joinLobby(code, playerName);
+        setBusy(false);
+        if (res.ok) {
+          setClockOffsetMs(res.room.serverNow - Date.now());
+          setRoom(res.room);
+          setPlayerId(res.playerId);
+        } else {
+          setError(res.error);
+        }
+        return;
       }
 
       const socket = getSocket(serverUrl);
@@ -378,7 +354,7 @@ export default function App() {
         }
       });
     },
-    [connectionMode, serverUrl]
+    [connectionMode, serverUrl, getP2PSession]
   );
 
   // Optional ?autostart=1 support for quick entry / automated verification
@@ -391,7 +367,7 @@ export default function App() {
       return;
     }
     autostartTriggeredRef.current = true;
-    if (connectionMode === 'multiplayer') {
+    if (connectionMode === 'socketio') {
       const socket = getSocket(serverUrl);
       const run = () => {
         socket.emit('room:create', { playerName: 'Speedrunner', isPublic: false }, (res) => {
@@ -411,8 +387,9 @@ export default function App() {
   }, [connectionMode, serverUrl, handleCreateLobby]);
 
   const handleLeaveLobby = useCallback(() => {
-    clearLocalTimers();
-    if (connectionMode === 'multiplayer') {
+    if (connectionMode === 'p2p') {
+      p2pRef.current?.leave();
+    } else {
       getSocket(serverUrl).emit('room:leave');
     }
     initialQuery.current.roomCode = '';
@@ -422,10 +399,12 @@ export default function App() {
     setError(null);
     setNavError(null);
     loadedStartRoundRef.current = null;
-  }, [clearLocalTimers, connectionMode, serverUrl]);
+  }, [connectionMode, serverUrl]);
 
   const handleToggleReady = useCallback(() => {
-    if (connectionMode === 'multiplayer') {
+    if (connectionMode === 'p2p') {
+      p2pRef.current?.toggleReady();
+    } else {
       getSocket(serverUrl).emit('room:toggleReady');
     }
   }, [connectionMode, serverUrl]);
@@ -433,66 +412,37 @@ export default function App() {
   const handleUpdateSettings = useCallback(
     (patch: Partial<RoomSettings>) => {
       setError(null);
-      if (connectionMode === 'static') {
-        setRoom((prev) => {
-          if (!prev) return prev;
-          const validated = validateSettingsPatch(prev.settings, patch);
-          if (!validated.ok) {
-            setError(validated.error);
-            return prev;
-          }
-          const routeChanged =
-            validated.next.startTitle !== prev.settings.startTitle ||
-            validated.next.targetTitle !== prev.settings.targetTitle;
-          if (routeChanged) {
-            refreshLocalSummaries(validated.next.startTitle, validated.next.targetTitle);
-          }
-          return {
-            ...prev,
-            settings: validated.next,
-            players: prev.players.map((p) => ({ ...p, currentTitle: validated.next.startTitle })),
-          };
-        });
+      if (connectionMode === 'p2p') {
+        const res = p2pRef.current?.updateSettings(patch);
+        if (res && !res.ok) setError(res.error);
         return;
       }
-
       getSocket(serverUrl).emit('room:updateSettings', patch, (res) => {
-        if (res && !res.ok) {
-          setError(res.error);
-        }
+        if (res && !res.ok) setError(res.error);
       });
     },
-    [connectionMode, serverUrl, refreshLocalSummaries]
+    [connectionMode, serverUrl]
   );
 
   const handleRandomizeRoute = useCallback(
     async (mode: 'curated' | 'random') => {
       setError(null);
-      if (connectionMode === 'static') {
-        const pair =
-          mode === 'random'
-            ? await fetchBrowserRandomPair()
-            : pickRandomCuratedRoute(room?.settings.startTitle);
-        handleUpdateSettings({
-          routeMode: mode,
-          startTitle: pair.startTitle,
-          targetTitle: pair.targetTitle,
-        });
+      if (connectionMode === 'p2p') {
+        await p2pRef.current?.randomizeRoute(mode);
         return;
       }
-
       getSocket(serverUrl).emit('room:randomizeRoute', mode, (res) => {
-        if (res && !res.ok) {
-          setError(res.error);
-        }
+        if (res && !res.ok) setError(res.error);
       });
     },
-    [connectionMode, serverUrl, room?.settings.startTitle, handleUpdateSettings]
+    [connectionMode, serverUrl]
   );
 
   const handleKickPlayer = useCallback(
     (targetPlayerId: string) => {
-      if (connectionMode === 'multiplayer') {
+      if (connectionMode === 'p2p') {
+        p2pRef.current?.kickPlayer(targetPlayerId);
+      } else {
         getSocket(serverUrl).emit('room:kick', targetPlayerId);
       }
     },
@@ -501,109 +451,27 @@ export default function App() {
 
   const handleSendChat = useCallback(
     (text: string) => {
-      if (connectionMode === 'static') {
-        const cleaned = text.trim().slice(0, 240);
-        if (!cleaned || !room) return;
-        const me = room.players[0];
-        if (!me) return;
-        const msg: ChatMessage = {
-          id: `${Date.now()}-${Math.random()}`,
-          playerId: me.id,
-          playerName: me.name,
-          playerColor: me.color,
-          text: cleaned,
-          timestamp: Date.now(),
-        };
-        setRoom((prev) => (prev ? { ...prev, chat: [...prev.chat, msg].slice(-60) } : prev));
-        return;
+      if (connectionMode === 'p2p') {
+        p2pRef.current?.sendChat(text);
+      } else {
+        getSocket(serverUrl).emit('room:chat', text);
       }
-      getSocket(serverUrl).emit('room:chat', text);
     },
-    [connectionMode, serverUrl, room]
+    [connectionMode, serverUrl]
   );
 
   const handleStartRace = useCallback(async () => {
     setStartingRace(true);
     setError(null);
 
-    if (connectionMode === 'static') {
-      if (!room) {
+    if (connectionMode === 'p2p') {
+      const res = await p2pRef.current?.startRace();
+      if (res && res.ok && room) {
+        loadedStartRoundRef.current = `${room.code}:${room.roundNumber}:${res.startArticle.title}`;
+        setCurrentArticle(res.startArticle);
+      } else if (res && !res.ok) {
         setStartingRace(false);
-        return;
-      }
-      try {
-        const [startArticle, targetInfo] = await Promise.all([
-          fetchBrowserWikipediaArticle(room.settings.startTitle),
-          fetchBrowserArticleSummary(room.settings.targetTitle),
-        ]);
-        if (titlesMatch(startArticle.title, targetInfo.title)) {
-          setError('Start and target resolve to the same article.');
-          setStartingRace(false);
-          return;
-        }
-        setCurrentArticle(startArticle);
-        loadedStartRoundRef.current = `${room.code}:${room.roundNumber}:${startArticle.title}`;
-        const now = Date.now();
-        clearLocalTimers();
-        setRoom((prev) =>
-          prev
-            ? {
-                ...prev,
-                phase: 'COUNTDOWN',
-                countdownEndsAt: now + COUNTDOWN_DURATION_MS,
-                raceStartedAt: null,
-                raceEndsAt: null,
-                endReason: null,
-                startSummary: startArticle.summary,
-                targetSummary: targetInfo.summary,
-                settings: {
-                  ...prev.settings,
-                  startTitle: startArticle.title,
-                  targetTitle: targetInfo.title,
-                },
-                players: prev.players.map((p) => ({
-                  ...p,
-                  currentTitle: startArticle.title,
-                  clicks: 0,
-                  path: [{ title: startArticle.title, elapsedMs: 0 }],
-                  finishedAtMs: null,
-                  placement: null,
-                  gaveUp: false,
-                })),
-              }
-            : prev
-        );
-        setStartingRace(false);
-
-        localTimersRef.current.countdown = setTimeout(() => {
-          const startedAt = Date.now();
-          setRoom((prev) => {
-            if (!prev || prev.phase !== 'COUNTDOWN') return prev;
-            const deadline =
-              prev.settings.timeLimitSec > 0
-                ? startedAt + prev.settings.timeLimitSec * 1000
-                : null;
-            if (deadline) {
-              localTimersRef.current.deadline = setTimeout(() => {
-                setRoom((cur) =>
-                  cur && cur.phase === 'RACING'
-                    ? { ...cur, phase: 'FINISHED', endReason: 'timeout', raceEndsAt: null }
-                    : cur
-                );
-              }, prev.settings.timeLimitSec * 1000);
-            }
-            return {
-              ...prev,
-              phase: 'RACING',
-              countdownEndsAt: null,
-              raceStartedAt: startedAt,
-              raceEndsAt: deadline,
-            };
-          });
-        }, COUNTDOWN_DURATION_MS);
-      } catch (err) {
-        setStartingRace(false);
-        setError(err instanceof Error ? err.message : 'Unable to start race.');
+        setError(res.error);
       }
       return;
     }
@@ -614,62 +482,22 @@ export default function App() {
         setError(res.error);
       }
     });
-  }, [connectionMode, serverUrl, room, clearLocalTimers]);
+  }, [connectionMode, serverUrl, room]);
 
   const handleNavigate = useCallback(
     async (title: string, isBack = false) => {
       setArticleLoading(true);
       setNavError(null);
 
-      if (connectionMode === 'static') {
-        if (!room || !room.raceStartedAt) {
-          setArticleLoading(false);
-          return;
-        }
-        const me = room.players[0];
-        if (!me) {
-          setArticleLoading(false);
-          return;
-        }
-        const dest = isBack ? me.path[me.path.length - 2]?.title : title;
-        if (!dest) {
-          setArticleLoading(false);
-          return;
-        }
-        try {
-          const article = await fetchBrowserWikipediaArticle(dest);
-          const elapsedMs = Math.max(0, Date.now() - room.raceStartedAt);
-          const won =
-            titlesMatch(article.title, room.settings.targetTitle) ||
-            titlesMatch(dest, room.settings.targetTitle);
-          setCurrentArticle(article);
-          if (won) {
-            clearLocalTimers();
-            playVictoryChime();
-          } else {
-            playHopSound();
-          }
-          setRoom((prev) => {
-            if (!prev || prev.phase !== 'RACING') return prev;
-            return {
-              ...prev,
-              phase: won ? 'FINISHED' : 'RACING',
-              endReason: won ? 'completed' : null,
-              raceEndsAt: won ? null : prev.raceEndsAt,
-              players: prev.players.map((p) => ({
-                ...p,
-                currentTitle: article.title,
-                clicks: p.clicks + 1,
-                path: [...p.path, { title: article.title, elapsedMs, isBack: isBack || undefined }],
-                finishedAtMs: won ? elapsedMs : null,
-                placement: won ? 1 : null,
-              })),
-            };
-          });
-        } catch (err) {
-          setNavError(err instanceof Error ? err.message : 'Could not load article.');
-        } finally {
-          setArticleLoading(false);
+      if (connectionMode === 'p2p') {
+        const res = await p2pRef.current?.navigateLocal(title, isBack);
+        setArticleLoading(false);
+        if (res && res.ok) {
+          setCurrentArticle(res.article);
+          if (res.finished) playVictoryChime();
+          else playHopSound();
+        } else if (res && !res.ok) {
+          setNavError(res.error);
         }
         return;
       }
@@ -678,100 +506,44 @@ export default function App() {
         setArticleLoading(false);
         if (res.ok) {
           setCurrentArticle(res.article);
-          if (res.finished) {
-            playVictoryChime();
-          } else {
-            playHopSound();
-          }
+          if (res.finished) playVictoryChime();
+          else playHopSound();
         } else {
           setNavError(res.error);
         }
       });
     },
-    [connectionMode, serverUrl, room, clearLocalTimers]
+    [connectionMode, serverUrl]
   );
 
   const handleGiveUp = useCallback(() => {
-    if (connectionMode === 'static') {
-      clearLocalTimers();
-      setRoom((prev) =>
-        prev
-          ? {
-              ...prev,
-              phase: 'FINISHED',
-              endReason: 'completed',
-              raceEndsAt: null,
-              players: prev.players.map((p) => ({ ...p, gaveUp: true })),
-            }
-          : prev
-      );
-      return;
+    if (connectionMode === 'p2p') {
+      p2pRef.current?.giveUp();
+    } else {
+      getSocket(serverUrl).emit('race:giveUp');
     }
-    getSocket(serverUrl).emit('race:giveUp');
-  }, [connectionMode, serverUrl, clearLocalTimers]);
+  }, [connectionMode, serverUrl]);
 
   const handleEndRaceEarly = useCallback(() => {
-    if (connectionMode === 'static') {
-      clearLocalTimers();
-      setRoom((prev) =>
-        prev ? { ...prev, phase: 'FINISHED', endReason: 'host_ended', raceEndsAt: null } : prev
-      );
-      return;
+    if (connectionMode === 'p2p') {
+      p2pRef.current?.endRaceEarly();
+    } else {
+      getSocket(serverUrl).emit('race:endEarly');
     }
-    getSocket(serverUrl).emit('race:endEarly');
-  }, [connectionMode, serverUrl, clearLocalTimers]);
+  }, [connectionMode, serverUrl]);
 
   const handleRematch = useCallback(
     async (randomize: boolean) => {
       setError(null);
-      if (connectionMode === 'static') {
-        clearLocalTimers();
-        loadedStartRoundRef.current = null;
-        setCurrentArticle(null);
-        let nextStart = room?.settings.startTitle || 'Potato';
-        let nextTarget = room?.settings.targetTitle || 'Quantum mechanics';
-        if (randomize) {
-          const pair =
-            room?.settings.routeMode === 'random'
-              ? await fetchBrowserRandomPair()
-              : pickRandomCuratedRoute(room?.settings.startTitle);
-          nextStart = pair.startTitle;
-          nextTarget = pair.targetTitle;
-        }
-        setRoom((prev) =>
-          prev
-            ? {
-                ...prev,
-                phase: 'LOBBY',
-                countdownEndsAt: null,
-                raceStartedAt: null,
-                raceEndsAt: null,
-                endReason: null,
-                roundNumber: prev.roundNumber + 1,
-                settings: { ...prev.settings, startTitle: nextStart, targetTitle: nextTarget },
-                players: prev.players.map((p) => ({
-                  ...p,
-                  currentTitle: nextStart,
-                  clicks: 0,
-                  path: [],
-                  finishedAtMs: null,
-                  placement: null,
-                  gaveUp: false,
-                })),
-              }
-            : prev
-        );
-        if (randomize) refreshLocalSummaries(nextStart, nextTarget);
+      if (connectionMode === 'p2p') {
+        await p2pRef.current?.rematch(randomize);
         return;
       }
-
       getSocket(serverUrl).emit('race:rematch', { randomize }, (res) => {
-        if (res && !res.ok) {
-          setError(res.error);
-        }
+        if (res && !res.ok) setError(res.error);
       });
     },
-    [connectionMode, serverUrl, room, clearLocalTimers, refreshLocalSummaries]
+    [connectionMode, serverUrl]
   );
 
   if (!room || !playerId) {
@@ -798,7 +570,7 @@ export default function App() {
         room={room}
         playerId={playerId}
         starting={startingRace}
-        standaloneMode={connectionMode === 'static'}
+        standaloneMode={connectionMode === 'p2p'}
         error={error}
         onLeave={handleLeaveLobby}
         onToggleReady={handleToggleReady}

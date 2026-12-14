@@ -7,7 +7,7 @@ interface HomeViewProps {
   initialRoomCode: string;
   initialPlayerName: string;
   publicLobbies: PublicLobbySummary[];
-  connectionMode: 'checking' | 'multiplayer' | 'static';
+  connectionMode: 'checking' | 'socketio' | 'p2p';
   serverUrl: string;
   busy: boolean;
   error: string | null;
@@ -249,7 +249,7 @@ export function HomeView({
                         className="w-full px-3.5 py-2.5 text-base font-mono uppercase tracking-[0.2em] bg-white border border-[#D6D0C4] rounded-lg text-[#18181B] placeholder:text-[#A8A29E] focus:outline-none focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15 transition-colors"
                       />
                     </div>
-                  ) : (
+                  ) : connectionMode === 'socketio' ? (
                     <div className="flex items-center justify-between py-2 border-y border-[#EFECE4]">
                       <div>
                         <label htmlFor="public-lobby-toggle" className="text-sm font-medium text-[#18181B]">
@@ -267,7 +267,7 @@ export function HomeView({
                         className="w-4 h-4 accent-[#1D4ED8] rounded cursor-pointer"
                       />
                     </div>
-                  )}
+                  ) : null}
 
                   {activeError && (
                     <p
@@ -280,7 +280,7 @@ export function HomeView({
 
                   <button
                     type="submit"
-                    disabled={busy || (mode === 'join' && connectionMode === 'static')}
+                    disabled={busy || connectionMode === 'checking'}
                     data-start="true"
                     className="w-full py-3 px-5 bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
                   >
@@ -289,24 +289,22 @@ export function HomeView({
                         ? 'Connecting…'
                         : mode === 'join'
                         ? 'Join Lobby'
-                        : connectionMode === 'static'
-                        ? 'Start Solo Speedrun'
                         : 'Create Multiplayer Lobby'}
                     </span>
                     <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </form>
 
-                {connectionMode === 'static' && (
+                {connectionMode === 'p2p' && (
                   <div className="mt-5 pt-4 border-t border-[#EFECE4] text-xs text-[#57534E]">
                     <div className="flex items-center justify-between gap-2">
-                      <span>Static host detected — solo speedruns run directly in your browser.</span>
+                      <span>Direct peer-to-peer mode active — share your 6-character code for 4–6 players.</span>
                       <button
                         type="button"
                         onClick={() => setServerPanelOpen((v) => !v)}
                         className="font-semibold text-[#1D4ED8] hover:underline whitespace-nowrap shrink-0"
                       >
-                        {serverPanelOpen ? 'Hide Server' : 'Multiplayer Server'}
+                        {serverPanelOpen ? 'Hide Server' : 'Custom Server'}
                       </button>
                     </div>
 
@@ -319,7 +317,7 @@ export function HomeView({
                         className="mt-3 space-y-2"
                       >
                         <label htmlFor="server-url-input" className="block font-semibold text-[#18181B]">
-                          Hosted Socket.IO Server URL
+                          Optional Socket.IO Server URL
                         </label>
                         <div className="flex items-center gap-2">
                           <input
@@ -363,7 +361,18 @@ export function HomeView({
               </div>
             </div>
 
-            {publicLobbies.length === 0 ? (
+            {connectionMode === 'p2p' ? (
+              <div className="border border-dashed border-[#D6D0C4] rounded-xl p-10 text-center bg-[#FAF8F4]">
+                <Users className="w-6 h-6 text-[#78716C] mx-auto mb-3" aria-hidden="true" />
+                <p className="text-base font-medium text-[#18181B]">
+                  Peer-to-Peer Lobbies Connect by Room Code
+                </p>
+                <p className="text-sm text-[#57534E] mt-1 max-w-lg mx-auto">
+                  Create a lobby above to generate a 6-character code and direct invite link. Up to
+                  six players connect browser-to-browser with no backend server required.
+                </p>
+              </div>
+            ) : publicLobbies.length === 0 ? (
               <div className="border border-dashed border-[#D6D0C4] rounded-xl p-10 text-center bg-[#FAF8F4]">
                 <Users className="w-6 h-6 text-[#78716C] mx-auto mb-3" aria-hidden="true" />
                 <p className="text-base font-medium text-[#18181B]">No public lobbies open right now</p>

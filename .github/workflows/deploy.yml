@@ -33,7 +33,7 @@ jobs:
         run: npm run lint
 
       - name: Run unit tests
-        run: npx --yes tsx --test src/shared/gameLogic.test.ts src/server/wikipedia.test.ts src/server/roomManager.test.ts
+        run: npx --yes tsx --test src/shared/gameLogic.test.ts src/server/wikipedia.test.ts src/server/roomManager.test.ts src/client/p2pState.test.ts
 
       - name: Build static bundle for GitHub Pages
         env:
